@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subreview"
+version = "0.1.0"
+description = "Agentic semantic review of clinical submission (M5) data packages"
+requires-python = ">=3.9"
+dependencies = [
+    "anthropic>=0.40",
+    "pyreadstat>=1.2",
+    "openpyxl>=3.1",
+    "pypdf>=4.0",
+    "jsonschema>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "reportlab>=4.0"]
+
+[project.scripts]
+subreview = "subreview.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

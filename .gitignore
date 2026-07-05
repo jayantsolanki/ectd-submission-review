@@ -1,0 +1,11 @@
+# extraction caches live inside packages
+.subreview-cache/
+# run outputs (contain submission-derived content — keep out of git by default)
+runs/
+# python
+__pycache__/
+*.egg-info/
+*.pyc
+.pytest_cache/
+build/
+dist/

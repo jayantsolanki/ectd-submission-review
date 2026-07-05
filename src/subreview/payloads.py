@@ -1,0 +1,172 @@
+"""Build skill input payloads from the extraction cache."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from .cache import ExtractionCache
+from .config import MAX_DOC_SECTION_CHARS, MAX_SNIPPET_CHARS
+
+XDOC_KEYWORDS = re.compile(
+    r"endpoint|population|analysis set|itt\b|intent[- ]to[- ]treat|per[- ]protocol|safety (set|population)"
+    r"|efficacy|primary|secondary|estimand|imputation|locf|mmrm|ancova|multiplic|interim|alpha"
+    r"|statistical (method|model|analysis)|baseline|change from",
+    re.IGNORECASE,
+)
+
+
+# A comment that is just "DOMAIN.VAR" (optionally a bare variable) = direct copy, nothing to review.
+_TRIVIAL_COPY = re.compile(r"^[A-Za-z0-9]+\.[A-Za-z0-9_]+$|^[A-Za-z][A-Za-z0-9_]{0,7}$")
+
+
+def _clip(s: str, n: int = MAX_SNIPPET_CHARS) -> str:
+    s = (s or "").strip()
+    return s if len(s) <= n else s[: n - 3] + "..."
+
+
+def _doc_snippets_for_variable(documents: list[dict], dataset: str, variable: str) -> str:
+    """Pull ADRG snippets mentioning DATASET.VARIABLE or the bare variable name."""
+    rx = re.compile(rf"\b{re.escape(variable)}\b", re.IGNORECASE)
+    hits = []
+    for doc in documents:
+        if doc.get("role") not in ("ADRG", "SDRG"):
+            continue
+        for sec in doc.get("sections", []):
+            if rx.search(sec["text"]) and (dataset.lower() in sec["text"].lower() or len(variable) > 4):
+                for m in rx.finditer(sec["text"]):
+                    a, b = max(0, m.start() - 250), min(len(sec["text"]), m.end() + 250)
+                    hits.append(f"[{doc['role']} §{sec['section_id']} {sec['title']}] ...{sec['text'][a:b]}...")
+                    break
+        if len(hits) >= 3:
+            break
+    return _clip("\n".join(hits))
+
+
+def build_adam_payload(cache: ExtractionCache, submission_id: str, regulator: str) -> dict:
+    define = cache.load("define_adam") if cache.has("define_adam") else None
+    if not define:
+        raise FileNotFoundError("No ADaM define.xml found in package")
+    documents = cache.load("documents")
+    variables = []
+    for v in define["variables"]:
+        origin = (v.get("origin") or "").lower()
+        derivation = v.get("derivation_text") or v.get("comment") or ""
+        is_derived = bool(v.get("method_oid")) or "deriv" in origin or bool(derivation)
+        if not is_derived:
+            continue
+        # skip trivial passthrough copies like "DM.STUDYID" — no derivation logic to review
+        if not v.get("method_oid") and _TRIVIAL_COPY.match(derivation.strip()):
+            continue
+        variables.append(
+            {
+                "dataset": v["dataset"],
+                "variable": v["name"],
+                "label": v.get("label", ""),
+                "define_xml_text": _clip(derivation),
+                "adrg_text": _doc_snippets_for_variable(documents, v["dataset"], v["name"]),
+                "spec_text": "",
+                "code_pseudo": "",
+                "flags": {"origin": v.get("origin", "")},
+            }
+        )
+    return {"submission_id": submission_id, "regulator": regulator, "variables": variables}
+
+
+def build_sdtm_payload(cache: ExtractionCache, submission_id: str, regulator: str) -> dict:
+    define = cache.load("define_sdtm") if cache.has("define_sdtm") else None
+    if not define:
+        raise FileNotFoundError("No SDTM define.xml found in package")
+    metas = [m for m in cache.load("datasets_meta") if m.get("standard") == "SDTM" and not m.get("error")]
+    meta_by_ds = {m["dataset"].upper(): m for m in metas}
+    def_vars = {(v["dataset"].upper(), v["name"].upper()): v for v in define["variables"]}
+    codelists = define.get("codelists", {})
+
+    variables, datasets = [], []
+    for ds in define["datasets"]:
+        name = ds["name"].upper()
+        m = meta_by_ds.get(name)
+        datasets.append(
+            {
+                "domain": name,
+                "xpt_label": m["label"] if m else "(dataset file missing)",
+                "define_label": ds.get("label", ""),
+                "define_structure": ds.get("structure", ""),
+                "n_variables_xpt": m["n_variables"] if m else None,
+                "n_variables_define": sum(1 for v in define["variables"] if v["dataset"].upper() == name),
+            }
+        )
+        if not m:
+            continue
+        for xv in m["variables"]:
+            dv = def_vars.get((name, xv["name"].upper()))
+            if not dv:
+                continue
+            cl = codelists.get(dv.get("codelist") or "", {})
+            variables.append(
+                {
+                    "domain": name,
+                    "variable": xv["name"],
+                    "xpt_label": xv.get("label", ""),
+                    "define_label": dv.get("label", ""),
+                    "define_description": _clip(dv.get("comment") or dv.get("derivation_text") or ""),
+                    "define_origin": dv.get("origin", ""),
+                    "xpt_type": xv.get("type", ""),
+                    "define_type": dv.get("type", ""),
+                    "codelist_name": cl.get("name"),
+                    "codelist_values": [i["coded_value"] for i in cl.get("items", [])][:25],
+                }
+            )
+    return {"submission_id": submission_id, "regulator": regulator, "variables": variables, "datasets": datasets}
+
+
+def build_xdoc_payload(cache: ExtractionCache, submission_id: str, regulator: str) -> dict:
+    documents = cache.load("documents")
+    artifacts = []
+    for doc in documents:
+        if doc.get("role") in (None, "OTHER") or doc.get("error"):
+            continue
+        sections = []
+        for sec in doc.get("sections", []):
+            if XDOC_KEYWORDS.search(sec["title"]) or XDOC_KEYWORDS.search(sec["text"][:2000]):
+                sections.append(
+                    {
+                        "section_id": sec["section_id"],
+                        "title": sec["title"],
+                        "text": _clip(sec["text"], MAX_DOC_SECTION_CHARS),
+                        "page_start": sec.get("page_start"),
+                    }
+                )
+        if sections:
+            artifacts.append({"artifact_type": doc["role"], "sections": sections[:20]})
+
+    # define.xml as artifacts: analysis dataset descriptions + derived variable texts
+    for key, atype in (("define_adam", "define_adam"), ("define_sdtm", "define_sdtm")):
+        if not cache.has(key):
+            continue
+        define = cache.load(key)
+        secs = [
+            {"section_id": ds["name"], "title": ds.get("label", ""), "text": _clip(ds.get("structure", "") + " " + ds.get("purpose", "")), "page_start": None}
+            for ds in define["datasets"]
+        ]
+        var_texts = [
+            f"{v['dataset']}.{v['name']} ({v.get('label','')}): {v.get('derivation_text') or v.get('comment','')}"
+            for v in define["variables"]
+            if XDOC_KEYWORDS.search((v.get("label") or "") + " " + (v.get("derivation_text") or "") + " " + (v.get("comment") or ""))
+        ]
+        for i in range(0, len(var_texts), 40):
+            secs.append(
+                {"section_id": f"vars-{i//40+1}", "title": "Variable derivations (excerpt)",
+                 "text": _clip("\n".join(var_texts[i : i + 40]), MAX_DOC_SECTION_CHARS), "page_start": None}
+            )
+        if secs:
+            artifacts.append({"artifact_type": atype, "sections": secs[:15]})
+
+    return {"submission_id": submission_id, "regulator": regulator, "artifacts": artifacts, "focus_hints": []}
+
+
+BUILDERS = {
+    "adam": ("adam-derivation-consistency", build_adam_payload),
+    "sdtm": ("sdtm-define-alignment", build_sdtm_payload),
+    "xdoc": ("submission-cross-document-alignment", build_xdoc_payload),
+}
