@@ -77,17 +77,43 @@ From the repo, tell Claude Code e.g. *"Check the ADaM derivations in
 payload, and applies the relevant `skills/*/SKILL.md`. Same skills, same
 safety guarantees.
 
-## Checks implemented (Phase 1)
+## Checks implemented
 
-| Check (`--check`) | Skill | What it finds |
+`--checks all` runs every Phase 1 + Phase 2 check except `hyperlink` (opt-in,
+needs a link-checker file). Pass a comma list to select, e.g.
+`--checks adam,sdtm_ct` or `--checks all,hyperlink`.
+
+**Phase 1**
+
+| Check | Skill | What it finds |
 |---|---|---|
 | `adam` | adam-derivation-consistency | Formula/sign/condition mismatches in ADaM derivations across define & ADRG |
 | `sdtm` | sdtm-define-alignment | Label/description/origin/codelist drift between SDTM datasets and define.xml |
 | `xdoc` | submission-cross-document-alignment | Endpoint/population/method conflicts across SAP, addendum, ADRG, define |
 | (auto) | submission-issue-bundler | Groups findings into risk-tagged bundles for the report |
 
-Phases 2–3 (more SDTM/ADaM auditors, hyperlink-semantic on top of your existing
-hyperlink output, full-eCTD scope/lifecycle) are scoped in `../PLAN.md`.
+**Phase 2**
+
+| Check | Skill | What it finds |
+|---|---|---|
+| `adam_ct` | ct-semantic-alignment | ADaM label ↔ codelist ↔ concept mismatches |
+| `adam_scope` | submission-scope-auditor | Planned analyses vs ADaM/define representation; orphaned content |
+| `sdtm_struct` | sdtm-domain-structure-consistency | Domain/variable-role misuse vs SDTM class intent |
+| `sdtm_scope` | sdtm-scope-auditor | Planned collections vs delivered SDTM domains |
+| `sdtm_ct` | sdtm-ct-semantic-alignment | SDTM CT codelist/value usage vs intended concept |
+| `hyperlink` | hyperlink-semantic-auditor | Anchor/context vs target content (consumes your link-checker output via `--links`) |
+
+**Hyperlink check** — point it at your existing checker's output:
+```bash
+subreview run --package <PKG> --checks hyperlink --links linkcheck.json   # or .csv
+```
+Map your checker's columns to the fields documented in
+`skills/hyperlink-semantic-auditor/SKILL.md`. Without `--links` it falls back to
+define.xml `leaf` href/title pairs (weak checks only).
+
+Phase 3 (SDTM transform-spec auditor, full-eCTD module-scope / narrative /
+lifecycle, review-feedback-miner) is scoped in `../PLAN.md` and needs full eCTD
+sequences with the backbone.
 
 ## Output formats
 

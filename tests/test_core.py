@@ -86,3 +86,41 @@ def test_parse_sdtm_define_v1():
     names = {ds["name"] for ds in d["datasets"]}
     assert "AE" in names and "DM" in names
     assert len(d["codelists"]) > 0
+
+
+@pkgmark
+def test_parse_captures_role_and_codelist_name():
+    d = parse_define(SDTM / "define.xml")
+    roles = {v.get("role") for v in d["variables"] if v.get("role")}
+    assert "IDENTIFIER" in roles and "TIMING" in roles
+    assert any(v.get("codelist_name") for v in d["variables"])
+
+
+# ---- Phase-2 payload builders (all produce valid, chunkable payloads) ----
+@pkgmark
+def test_all_phase2_builders_run():
+    from subreview.cache import ExtractionCache
+    from subreview.config import Config
+    from subreview.extract.runner import extract_package
+    from subreview.payloads import BUILDERS, DEFAULT_CHECKS
+
+    cfg = Config()
+    cache = extract_package(PKG, cfg, force=False, verbose=False)
+    for check in DEFAULT_CHECKS:
+        _, builder = BUILDERS[check]
+        payload = builder(cache, "CDISCPILOT01", "FDA")
+        assert payload["submission_id"] == "CDISCPILOT01"
+        # each has at least one non-empty primary array
+        arrays = [v for k, v in payload.items() if isinstance(v, list)]
+        assert any(len(a) > 0 for a in arrays), f"{check} produced empty payload"
+
+
+@pkgmark
+def test_hyperlink_builder_fallback_to_leaves():
+    from subreview.extract.runner import extract_package
+    from subreview.config import Config
+    from subreview.payloads import build_hyperlink_payload
+
+    cache = extract_package(PKG, Config(), force=False, verbose=False)
+    payload = build_hyperlink_payload(cache, "CDISCPILOT01", "FDA", links_file=None)
+    assert "links" in payload  # falls back to define.xml leaves

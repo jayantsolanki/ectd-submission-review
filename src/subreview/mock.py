@@ -6,43 +6,60 @@ without an API key. Never used unless --mock is passed.
 
 from __future__ import annotations
 
+PREFIX = {
+    "adam-derivation-consistency": ("ADAMDRV", "Text mismatch"),
+    "sdtm-define-alignment": ("SDTMDEF", "Label mismatch"),
+    "submission-cross-document-alignment": ("XDOC", "Method discrepancy"),
+    "ct-semantic-alignment": ("ADAMCT", "Ambiguous CT usage"),
+    "submission-scope-auditor": ("ADAMSCOPE", "Missing representation"),
+    "sdtm-domain-structure-consistency": ("SDTMSTR", "Ambiguous domain purpose"),
+    "sdtm-scope-auditor": ("SDTMSCOPE", "Orphaned domain"),
+    "sdtm-ct-semantic-alignment": ("SDTMCT", "Ambiguous CT usage"),
+    "hyperlink-semantic-auditor": ("HLINK", "Misleading description"),
+}
+
+# payload array key -> (dataset field, variable field) used to label mock findings
+_ARRAYS = [
+    ("variables", "dataset", "variable"),
+    ("ct_usages", "domain_name", "variable_name"),
+    ("domains", "domain_name", None),
+    ("analyses", None, None),
+    ("planned_collections", None, None),
+    ("links", None, None),
+]
+
+
+def _flatten_artifacts(payload):
+    """xdoc payloads carry `artifacts[].sections[]` — flatten to pseudo-items."""
+    items = []
+    for a in payload.get("artifacts", []):
+        for sec in a.get("sections", []):
+            items.append({"label": f"{a['artifact_type']} §{sec.get('section_id')} {sec.get('title','')}"})
+    return items
+
 
 def mock_findings(skill_name: str, payload: dict) -> dict:
-    prefix = {"adam-derivation-consistency": "ADAMDRV",
-              "sdtm-define-alignment": "SDTMDEF",
-              "submission-cross-document-alignment": "XDOC"}.get(skill_name, "MOCK")
+    prefix, category = PREFIX.get(skill_name, ("MOCK", "Text mismatch"))
     findings = []
-    variables = payload.get("variables") or []
-    for i, v in enumerate(variables[:3], start=1):
+    items, ds_f, var_f = [], None, None
+    for key, dsf, varf in _ARRAYS:
+        if payload.get(key):
+            items, ds_f, var_f = payload[key], dsf, varf
+            break
+    if not items and payload.get("artifacts"):
+        items = _flatten_artifacts(payload)
+    for i, it in enumerate(items[:3], start=1):
+        label = it.get("label") or it.get("title") or it.get("anchor_text") or str(it)[:40]
         findings.append(
             {
                 "finding_id": f"{prefix}-{i:03d}",
-                "category": "Text mismatch" if prefix == "ADAMDRV" else "Label mismatch" if prefix == "SDTMDEF" else "Method discrepancy",
+                "category": category,
                 "severity": "advisory",
                 "confidence": "low",
-                "dataset": v.get("dataset") or v.get("domain"),
-                "variable": v.get("variable"),
-                "summary": f"[MOCK] synthetic finding for pipeline testing on {v.get('variable')}",
-                "evidence": [
-                    {"source": "define_xml", "location": f"{v.get('dataset') or v.get('domain')}.{v.get('variable')}",
-                     "snippet": (v.get("define_xml_text") or v.get("define_label") or "")[:200] or "(empty)"},
-                ],
-                "skill_name": skill_name,
-            }
-        )
-    if not variables and payload.get("artifacts"):
-        a = payload["artifacts"][0]
-        sec = a["sections"][0]
-        findings.append(
-            {
-                "finding_id": f"{prefix}-001",
-                "category": "Method discrepancy",
-                "severity": "advisory",
-                "confidence": "low",
-                "dataset": None,
-                "variable": None,
-                "summary": "[MOCK] synthetic cross-document finding for pipeline testing",
-                "evidence": [{"source": a["artifact_type"], "location": f"§{sec['section_id']} {sec['title']}", "snippet": sec["text"][:200]}],
+                "dataset": it.get(ds_f) if ds_f else None,
+                "variable": it.get(var_f) if var_f else None,
+                "summary": f"[MOCK] synthetic {skill_name} finding for pipeline testing ({label})",
+                "evidence": [{"source": "payload", "location": label, "snippet": str(label)[:200] or "(empty)"}],
                 "skill_name": skill_name,
             }
         )
@@ -53,11 +70,12 @@ def mock_bundles(findings: list[dict]) -> dict:
     ids = [f["finding_id"] for f in findings]
     if not ids:
         return {"bundles": [], "unbundled_findings": []}
+    half = max(1, len(ids) // 2)
     return {
         "bundles": [
             {"bundle_id": "B-001", "title": "[MOCK] pipeline test bundle", "risk_level": "low",
-             "finding_ids": ids[: max(1, len(ids) // 2)],
+             "finding_ids": ids[:half],
              "summary": "Synthetic bundle produced by --mock to exercise the report generator."}
         ],
-        "unbundled_findings": ids[max(1, len(ids) // 2):],
+        "unbundled_findings": ids[half:],
     }

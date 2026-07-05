@@ -49,15 +49,20 @@ def _parse_json_response(text: str) -> dict:
         return json.loads(m.group(0))
 
 
+# Payload array keys that should be chunked (first present wins).
+_CHUNK_KEYS = ["variables", "ct_usages", "domains", "links", "representations", "planned_collections"]
+
+
 def _chunks(payload: dict) -> list[dict]:
-    """Split payloads with a large `variables` array; pass others whole."""
-    variables = payload.get("variables")
-    if not variables or len(variables) <= MAX_VARS_PER_CALL:
+    """Split payloads with a large primary array; pass others whole."""
+    key = next((k for k in _CHUNK_KEYS if payload.get(k)), None)
+    if not key or len(payload[key]) <= MAX_VARS_PER_CALL:
         return [payload]
+    items = payload[key]
     out = []
-    for i in range(0, len(variables), MAX_VARS_PER_CALL):
+    for i in range(0, len(items), MAX_VARS_PER_CALL):
         c = dict(payload)
-        c["variables"] = variables[i : i + MAX_VARS_PER_CALL]
+        c[key] = items[i : i + MAX_VARS_PER_CALL]
         out.append(c)
     return out
 

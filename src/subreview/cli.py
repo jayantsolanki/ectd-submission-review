@@ -19,7 +19,22 @@ from pathlib import Path
 from .cache import ExtractionCache, fingerprint
 from .config import Config
 from .extract.runner import extract_package
-from .payloads import BUILDERS
+from .payloads import BUILDERS, DEFAULT_CHECKS
+
+
+def _build_payload(check, cache, sid, regulator, links=None):
+    """Call a builder, passing the links file only to the hyperlink builder."""
+    _, builder = BUILDERS[check]
+    if check == "hyperlink":
+        return builder(cache, sid, regulator, links_file=links)
+    return builder(cache, sid, regulator)
+
+
+def _payload_size(payload) -> int:
+    for k in ("variables", "ct_usages", "domains", "links", "analyses", "planned_collections", "artifacts"):
+        if payload.get(k) is not None:
+            return len(payload[k])
+    return 0
 
 
 def _cfg(args) -> Config:
@@ -42,12 +57,12 @@ def cmd_payload(args):
     cfg = _cfg(args)
     cache = extract_package(Path(args.package), cfg, force=False,
                             docs_path=Path(args.docs) if args.docs else None, verbose=False)
-    skill_name, builder = BUILDERS[args.check]
+    skill_name, _ = BUILDERS[args.check]
     sid = args.submission_id or Path(args.package).name
-    payload = builder(cache, sid, cfg.regulator)
+    payload = _build_payload(args.check, cache, sid, cfg.regulator, links=getattr(args, "links", None))
     out = Path(args.out) if args.out else cache.dir / f"payload_{args.check}.json"
     out.write_text(json.dumps(payload, indent=1))
-    n = len(payload.get("variables") or payload.get("artifacts") or [])
+    n = _payload_size(payload)
     print(f"[payload] {skill_name}: {n} items -> {out}")
 
 
@@ -55,7 +70,14 @@ def cmd_run(args):
     cfg = _cfg(args)
     package = Path(args.package)
     sid = args.submission_id or package.name
-    checks = ["adam", "sdtm", "xdoc"] if args.checks in (None, "all") else [c.strip() for c in args.checks.split(",")]
+    # expand any "all" token within a comma list, preserving order and de-duping
+    raw = [c.strip() for c in (args.checks or "all").split(",")]
+    checks, seen = [], set()
+    for c in raw:
+        for x in (DEFAULT_CHECKS if c == "all" else [c]):
+            if x not in seen:
+                seen.add(x)
+                checks.append(x)
 
     cache = extract_package(package, cfg, force=args.force_reread,
                             docs_path=Path(args.docs) if args.docs else None)
@@ -74,13 +96,13 @@ def cmd_run(args):
 
     all_findings = []
     for check in checks:
-        skill_name, builder = BUILDERS[check]
+        skill_name, _ = BUILDERS[check]
         try:
-            payload = builder(cache, sid, cfg.regulator)
+            payload = _build_payload(check, cache, sid, cfg.regulator, links=getattr(args, "links", None))
         except FileNotFoundError as e:
             print(f"[run] skip {check}: {e}")
             continue
-        n = len(payload.get("variables") or payload.get("artifacts") or [])
+        n = _payload_size(payload)
         print(f"[run] {skill_name}: {n} items -> model={'MOCK' if args.mock else cfg.model}")
         if args.mock:
             from .mock import mock_findings
@@ -145,12 +167,14 @@ def main(argv=None):
     sp = sub.add_parser("payload")
     common(sp)
     sp.add_argument("--check", required=True, choices=list(BUILDERS))
+    sp.add_argument("--links", default=None, help="external link-checker output (JSON/CSV) for hyperlink check")
     sp.add_argument("--out", default=None)
     sp.set_defaults(func=cmd_payload)
 
     sp = sub.add_parser("run")
     common(sp)
-    sp.add_argument("--checks", default="all", help="comma list: adam,sdtm,xdoc or 'all'")
+    sp.add_argument("--checks", default="all", help="comma list of checks, or 'all'. hyperlink is opt-in (not in 'all')")
+    sp.add_argument("--links", default=None, help="external link-checker output (JSON/CSV) for hyperlink check")
     sp.add_argument("--model", default=None)
     sp.add_argument("--force-reread", action="store_true")
     sp.add_argument("--mock", action="store_true", help="no API calls; synthetic findings for pipeline testing")
