@@ -24,6 +24,8 @@ Built to run **two ways** from the same skills:
 4. **Parse once.** Extraction is cached by package fingerprint; `--force-reread`
    rebuilds from scratch.
 
+**→ For step-by-step run instructions (Python CLI and Claude Code), see [RUNNING.md](RUNNING.md).**
+
 ## Install
 
 ```bash
