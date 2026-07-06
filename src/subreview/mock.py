@@ -16,6 +16,10 @@ PREFIX = {
     "sdtm-scope-auditor": ("SDTMSCOPE", "Orphaned domain"),
     "sdtm-ct-semantic-alignment": ("SDTMCT", "Ambiguous CT usage"),
     "hyperlink-semantic-auditor": ("HLINK", "Misleading description"),
+    "sdtm-transform-spec-auditor": ("SDTMXFORM", "Ambiguous mapping"),
+    "ectd-module-scope-auditor": ("ECTDSCOPE", "Missing section"),
+    "ectd-lifecycle-consistency-auditor": ("ECTDLIFE", "Lifecycle inconsistency"),
+    "ectd-clinical-narrative-alignment": ("ECTDNARR", "Claim inconsistency"),
 }
 
 # payload array key -> (dataset field, variable field) used to label mock findings
@@ -26,6 +30,10 @@ _ARRAYS = [
     ("analyses", None, None),
     ("planned_collections", None, None),
     ("links", None, None),
+    ("mappings", "domain_name", "target_variable"),
+    ("claims", None, None),
+    ("leaves", None, None),
+    ("delivered_sections", "module_id", None),
 ]
 
 

@@ -124,3 +124,63 @@ def test_hyperlink_builder_fallback_to_leaves():
     cache = extract_package(PKG, Config(), force=False, verbose=False)
     payload = build_hyperlink_payload(cache, "CDISCPILOT01", "FDA", links_file=None)
     assert "links" in payload  # falls back to define.xml leaves
+
+
+# ---- Phase-3: eCTD backbone + builders -----------------------------------
+HAVE_BACKBONE = (PKG / "index.xml").exists()
+bbmark = pytest.mark.skipif(not HAVE_BACKBONE, reason="run make_ectd_fixtures.py first")
+
+
+@bbmark
+def test_ectd_backbone_parses_operations():
+    from subreview.extract.ectd_backbone import parse_ectd_backbone
+    b = parse_ectd_backbone(PKG / "index.xml")
+    ops = b["operations_summary"]
+    assert ops["replace"] >= 1 and ops["append"] >= 1
+    ids = {leaf["id"] for leaf in b["leaves"]}
+    # planted: a replace references a leaf id not in the sequence
+    dangling = [l for l in b["leaves"] if l["operation"] in ("replace", "append")
+                and l["modified_leaf_id"] and l["modified_leaf_id"] not in ids]
+    assert dangling, "expected at least one dangling lifecycle reference"
+
+
+@bbmark
+def test_phase3_builders_run():
+    from subreview.extract.runner import extract_package
+    from subreview.config import Config
+    from subreview.payloads import BUILDERS, ECTD_CHECKS
+
+    cache = extract_package(PKG, Config(), force=True, verbose=False)
+    for check in ECTD_CHECKS:
+        _, builder = BUILDERS[check]
+        payload = builder(cache, "CDISCPILOT01", "FDA")
+        arrays = [v for v in payload.values() if isinstance(v, list)]
+        assert any(len(a) > 0 for a in arrays), f"{check} produced empty payload"
+
+
+@bbmark
+def test_csr_narratives_are_scrubbed():
+    """Real subject IDs in narratives.txt must not survive into the cache."""
+    import glob
+    from subreview.extract.runner import extract_package
+    from subreview.config import Config
+
+    extract_package(PKG, Config(), force=True, verbose=False)
+    docs = glob.glob(str(PKG / ".subreview-cache" / "*" / "documents.json"))
+    assert docs
+    blob = open(docs[0]).read()
+    for real in ("01-701-1083", "01-701-1211", "01-701-1445"):
+        assert real not in blob, f"unscrubbed subject id {real} in cache"
+
+
+def test_miner_payload_from_csv(tmp_path):
+    import csv
+    from subreview.payloads import build_miner_payload
+
+    p = tmp_path / "qc.csv"
+    with open(p, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["entry_id", "category", "snippet"])
+        w.writeheader()
+        w.writerow({"entry_id": "Q1", "category": "Derivation", "snippet": "sign flip"})
+    payload = build_miner_payload(str(p))
+    assert payload["entries"][0]["entry_id"] == "Q1"

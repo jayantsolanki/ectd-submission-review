@@ -50,7 +50,8 @@ def _parse_json_response(text: str) -> dict:
 
 
 # Payload array keys that should be chunked (first present wins).
-_CHUNK_KEYS = ["variables", "ct_usages", "domains", "links", "representations", "planned_collections"]
+_CHUNK_KEYS = ["variables", "ct_usages", "domains", "links", "representations",
+               "planned_collections", "mappings", "claims", "leaves", "delivered_sections"]
 
 
 def _chunks(payload: dict) -> list[dict]:

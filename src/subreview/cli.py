@@ -19,7 +19,7 @@ from pathlib import Path
 from .cache import ExtractionCache, fingerprint
 from .config import Config
 from .extract.runner import extract_package
-from .payloads import BUILDERS, DEFAULT_CHECKS
+from .payloads import BUILDERS, DEFAULT_CHECKS, ECTD_CHECKS, build_miner_payload
 
 
 def _build_payload(check, cache, sid, regulator, links=None):
@@ -31,10 +31,10 @@ def _build_payload(check, cache, sid, regulator, links=None):
 
 
 def _payload_size(payload) -> int:
-    for k in ("variables", "ct_usages", "domains", "links", "analyses", "planned_collections", "artifacts"):
-        if payload.get(k) is not None:
-            return len(payload[k])
-    return 0
+    """Largest primary array in the payload (ignoring the small reference lists)."""
+    lists = [len(v) for k, v in payload.items()
+             if isinstance(v, list) and k not in ("focus_hints", "known_leaf_ids")]
+    return max(lists) if lists else 0
 
 
 def _cfg(args) -> Config:
@@ -74,7 +74,8 @@ def cmd_run(args):
     raw = [c.strip() for c in (args.checks or "all").split(",")]
     checks, seen = [], set()
     for c in raw:
-        for x in (DEFAULT_CHECKS if c == "all" else [c]):
+        expand = DEFAULT_CHECKS if c == "all" else ECTD_CHECKS if c == "ectd" else [c]
+        for x in expand:
             if x not in seen:
                 seen.add(x)
                 checks.append(x)
@@ -148,6 +149,38 @@ def cmd_report(args):
     print(write_report(Path(args.run)))
 
 
+def cmd_mine(args):
+    """Offline review-feedback-miner: QC logs -> patterns (design guidance)."""
+    cfg = _cfg(args)
+    payload = build_miner_payload(args.logs)
+    out_dir = Path(args.out) if args.out else Config.repo_root() / "runs" / f"mine_{datetime.now():%Y%m%d_%H%M%S}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "miner_input.json").write_text(json.dumps(payload, indent=1))
+    print(f"[mine] {len(payload['entries'])} log entries -> model={'MOCK' if args.mock else cfg.model}")
+    if args.mock:
+        cats = {}
+        for e in payload["entries"]:
+            cats.setdefault(e.get("category", "Uncategorized"), []).append(e["entry_id"])
+        result = {
+            "patterns": [
+                {"pattern_id": f"P{i}", "name": f"[MOCK] {cat} pattern", "description": f"Recurring {cat} issues.",
+                 "example_entries": ids, "recommended_category": cat,
+                 "recommended_skills": ["adam-derivation-consistency"], "recommended_fields": ["adrg_text"]}
+                for i, (cat, ids) in enumerate(cats.items(), start=1)
+            ],
+            "notes": ["[MOCK] synthetic miner output for pipeline testing."],
+        }
+    else:
+        if not cfg.api_key:
+            sys.exit("ANTHROPIC_API_KEY not set. Use --mock for a dry test.")
+        from .api_client import ClaudeSkillClient
+        client = ClaudeSkillClient(cfg)
+        system = __import__("subreview.api_client", fromlist=["_skill_system_prompt"])._skill_system_prompt(cfg, "review-feedback-miner")
+        result = client._call(system, payload)
+    (out_dir / "patterns.json").write_text(json.dumps(result, indent=1))
+    print(f"[mine] {len(result.get('patterns', []))} patterns -> {out_dir / 'patterns.json'}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="subreview", description="Agentic semantic review of M5 submission packages")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -173,7 +206,7 @@ def main(argv=None):
 
     sp = sub.add_parser("run")
     common(sp)
-    sp.add_argument("--checks", default="all", help="comma list of checks, or 'all'. hyperlink is opt-in (not in 'all')")
+    sp.add_argument("--checks", default="all", help="comma list of checks, or 'all' / 'ectd'. hyperlink & eCTD checks are opt-in (not in 'all')")
     sp.add_argument("--links", default=None, help="external link-checker output (JSON/CSV) for hyperlink check")
     sp.add_argument("--model", default=None)
     sp.add_argument("--force-reread", action="store_true")
@@ -185,6 +218,14 @@ def main(argv=None):
     sp = sub.add_parser("report")
     sp.add_argument("--run", required=True)
     sp.set_defaults(func=cmd_report)
+
+    sp = sub.add_parser("mine", help="offline: mine QC logs into check-design patterns")
+    sp.add_argument("--logs", required=True, help="QC log file (CSV or JSON)")
+    sp.add_argument("--model", default=None)
+    sp.add_argument("--regulator", default=None)
+    sp.add_argument("--mock", action="store_true")
+    sp.add_argument("--out", default=None)
+    sp.set_defaults(func=cmd_mine)
 
     args = p.parse_args(argv)
     args.func(args)

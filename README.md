@@ -111,9 +111,32 @@ Map your checker's columns to the fields documented in
 `skills/hyperlink-semantic-auditor/SKILL.md`. Without `--links` it falls back to
 define.xml `leaf` href/title pairs (weak checks only).
 
-Phase 3 (SDTM transform-spec auditor, full-eCTD module-scope / narrative /
-lifecycle, review-feedback-miner) is scoped in `../PLAN.md` and needs full eCTD
-sequences with the backbone.
+**Phase 3** (opt-in; needs a full eCTD sequence with `index.xml`, Module 2, a
+mapping spec, or QC logs — run `--checks ectd` to include all four findings
+checks)
+
+| Check | Skill | What it finds |
+|---|---|---|
+| `sdtm_transform` | sdtm-transform-spec-auditor | Ambiguous / contradictory / incomplete raw→SDTM mapping rules |
+| `ectd_scope` | ectd-module-scope-auditor | Missing / orphaned CTD modules & sections vs plan |
+| `ectd_lifecycle` | ectd-lifecycle-consistency-auditor | replace/append/delete operations whose target or intent is inconsistent |
+| `ectd_narrative` | ectd-clinical-narrative-alignment | Module 2 claims contradicting the Module 5 CSR/narratives |
+
+```bash
+subreview run --package <SEQUENCE> --checks all,ectd        # everything applicable
+subreview run --package <SEQUENCE> --checks ectd            # just the eCTD-level checks
+```
+
+**Review-feedback miner** (offline design tool — outputs check-design patterns,
+not per-submission findings):
+```bash
+subreview mine --logs qc-log.csv        # CSV or JSON of historical QC entries
+```
+
+Checks whose required inputs are absent are skipped with a message, so
+`--checks all,ectd` is safe to run against an M5-only package. Generate the
+Phase-3 dummy fixtures for testing with
+`python tests/make_ectd_fixtures.py <package>`.
 
 ## Output formats
 

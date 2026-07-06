@@ -16,6 +16,7 @@ from ..cache import ExtractionCache
 from ..config import Config
 from .define_xml import parse_define
 from .docs import extract_documents
+from .ectd_backbone import parse_ectd_backbone
 from .package_scan import scan_package
 from .pid_scrub import PidScrubber
 from .xpt_meta import read_dataset_metadata
@@ -51,6 +52,17 @@ def extract_package(package: Path, cfg: Config | None = None, force: bool = Fals
             parsed["package_path"] = entry["path"]
             cache.save(key, scrub.scrub_obj(parsed))
             log(f"{key}: v{parsed['define_version']}, {len(parsed['datasets'])} datasets, {len(parsed['variables'])} variables")
+
+    if inv.get("backbones") and not cache.has("ectd_backbone"):
+        for bb in inv["backbones"]:
+            if bb["kind"] == "ectd":
+                try:
+                    parsed = parse_ectd_backbone(package / bb["path"])
+                    cache.save("ectd_backbone", scrub.scrub_obj(parsed))
+                    log(f"ectd_backbone: seq {parsed['sequence']}, {len(parsed['leaves'])} leaves, ops {parsed['operations_summary']}")
+                except Exception as e:
+                    log(f"ectd_backbone: parse error {e}")
+                break
 
     if not cache.has("datasets_meta"):
         metas = []

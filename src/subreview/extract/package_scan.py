@@ -34,6 +34,7 @@ def scan_package(package: Path) -> dict:
         "datasets": [],      # {path, standard, name, format}
         "documents": [],     # {path, role}
         "programs": [],      # {path}
+        "backbones": [],     # {path, kind: ectd|regional}
         "other": [],
     }
     for p in iter_package_files(package):
@@ -41,7 +42,11 @@ def scan_package(package: Path) -> dict:
         low = rel.lower()
         ext = p.suffix.lower()
         stem = p.stem.lower()
-        if p.name.lower() == "define.xml":
+        if p.name.lower() == "index.xml":
+            inv["backbones"].append({"path": rel, "kind": "ectd"})
+        elif p.name.lower().endswith("regional.xml") or stem in ("us-regional", "eu-regional", "regional"):
+            inv["backbones"].append({"path": rel, "kind": "regional"})
+        elif p.name.lower() == "define.xml":
             inv["defines"].append({"path": rel, "standard": _standard(low)})
         elif ext in DATASET_EXTS:
             inv["datasets"].append(

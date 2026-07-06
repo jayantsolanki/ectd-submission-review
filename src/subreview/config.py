@@ -35,6 +35,19 @@ DOC_ROLES = {
     "protocol": "PROTOCOL",
     "csr": "CSR",
     "dataguide": "ADRG",  # CDISC pilot naming
+    "clinical-overview": "M2_CLINICAL",
+    "clinical-summary": "M2_CLINICAL",
+    "clinical_overview": "M2_CLINICAL",
+    "clinical_summary": "M2_CLINICAL",
+    "summary-clin-efficacy": "M2_CLINICAL",
+    "summary-clin-safety": "M2_CLINICAL",
+    "m2": "M2_CLINICAL",
+    "mapping-spec": "MAPPING_SPEC",
+    "sdtm-mapping": "MAPPING_SPEC",
+    "mapping_spec": "MAPPING_SPEC",
+    "qc-log": "QC_LOG",
+    "qc_log": "QC_LOG",
+    "review-log": "QC_LOG",
 }
 
 MAX_VARS_PER_CALL = 30      # chunk size for per-variable skills
