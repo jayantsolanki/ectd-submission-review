@@ -29,6 +29,10 @@ Before the first production run, extend `DEFAULT_PID_PATTERNS` in
 
 ## A. Python CLI
 
+> If `subreview` isn't found after install, either add `~/.local/bin` to your
+> PATH or use the module form: replace `subreview` with `python -m subreview.cli`
+> in any command below (e.g. `python -m subreview.cli run --package ...`).
+
 ```bash
 # Smoke-test the whole pipeline with NO API calls (synthetic findings):
 subreview run --package /path/to/PACKAGE --mock
